@@ -201,11 +201,11 @@ const BEJA_COMPETICOES = [
   { id: "dh", nome: "Camp. Dist. Divisão de Honra de Seniores", escalao: "Seniores", tipo: "Seniores", grupo: "Masculino", formato: "campeonato", obrigaTaca: true, hasSeries: false, diaIdx: 0, hora: "15:00" },
   { id: "d2", nome: "Camp. Dist. da 2ª Divisão", escalao: "Seniores", tipo: "Seniores", grupo: "Masculino", formato: "campeonato", hasSeries: true, numSeries: 2, diaIdx: 0, hora: "15:00" },
   { id: "s23", nome: "Camp. Dist. de Sub-23", escalao: "Sub-23", tipo: "Seniores", grupo: "Masculino", formato: "campeonato", hasSeries: false, diaIdx: 0, hora: "15:00" },
-  { id: "s18", nome: 'Camp. Dist. de Juniores "A" Sub 18', escalao: "Sub-18", tipo: "Formação", grupo: "Masculino", formato: "campeonato", obrigaTaca: true, hasSeries: true, numSeries: 2, hasFases: true, avancamFase2Default: 2, diaIdx: 6, hora: "18:30" },
-  { id: "s16", nome: 'Camp. Dist. de Juniores "B" Sub 16', escalao: "Sub-16", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: true, numSeries: 2, hasFases: true, avancamFase2Default: 2, diaIdx: 0, hora: "11:00" },
-  { id: "s14", nome: 'Camp. Dist. de Juniores "C" Sub 14', escalao: "Sub-14", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: true, numSeries: 2, hasFases: true, avancamFase2Default: 2, diaIdx: 0, hora: "10:30" },
-  { id: "s13", nome: "Liga Desenvolvimento Sub 13", escalao: "Sub-13", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: true, numSeries: 3, hasFases: true, avancamFase2Default: 2, diaIdx: 6, hora: "10:00" },
-  { id: "s11", nome: "Liga Formação - Benjamins", escalao: "Sub-11", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: true, numSeries: 3, hasFases: true, avancamFase2Default: 2, diaIdx: 6, hora: "10:00" },
+  { id: "s18", nome: 'Camp. Dist. de Juniores "A" Sub 18', escalao: "Sub-18", tipo: "Formação", grupo: "Masculino", formato: "campeonato", obrigaTaca: true, hasSeries: false, formatoDefault: "liga", diaIdx: 6, hora: "18:30" },
+  { id: "s16", nome: 'Camp. Dist. de Juniores "B" Sub 16', escalao: "Sub-16", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: false, formatoDefault: "liga", diaIdx: 0, hora: "11:00" },
+  { id: "s14", nome: 'Camp. Dist. de Juniores "C" Sub 14', escalao: "Sub-14", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: false, formatoDefault: "liga", diaIdx: 0, hora: "10:30" },
+  { id: "s13", nome: "Liga Desenvolvimento Sub 13", escalao: "Sub-13", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: true, numSeries: 3, momentos: true, diaIdx: 6, hora: "10:00" },
+  { id: "s11", nome: "Liga Formação - Benjamins", escalao: "Sub-11", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: true, numSeries: 3, momentos: true, diaIdx: 6, hora: "10:00" },
   { id: "s9", nome: "Liga Aprender - Traquinas", escalao: "Sub-9", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: false, diaIdx: 6, hora: "10:00" },
   { id: "s7", nome: "Liga Brincar - Petizes", escalao: "Sub-7", tipo: "Formação", grupo: "Masculino", formato: "campeonato", hasSeries: false, diaIdx: 6, hora: "10:00" },
   // --- Futebol Masculino — Taças / Ligas de Honra ---
@@ -687,9 +687,13 @@ function sincronizarDraws(draws, teamsLabeled) {
   teamsLabeled.forEach((t) => { (porComp[t.competicaoId] = porComp[t.competicaoId] || []).push(t.id); });
   Object.entries(porComp).forEach(([compId, ids]) => {
     if (!compById(compId)) return;
-    const atuais = idsDoDraw(draws[compId]);
+    const comp = compById(compId);
+    const modoCerto = comp.formatoDefault === "eliminatoria" ? "eliminatoria" : comp.hasSeries ? "grupos" : "liga";
+    const atual = draws[compId];
+    if (atual && atual.modo !== modoCerto) { next[compId] = comporProva(compId, teamsLabeled, undefined); mudou = true; return; }
+    const atuais = idsDoDraw(atual);
     const iguais = atuais && atuais.length === ids.length && [...atuais].sort().join("|") === [...ids].sort().join("|");
-    if (!iguais) { next[compId] = comporProva(compId, teamsLabeled, draws[compId]); mudou = true; }
+    if (!iguais) { next[compId] = comporProva(compId, teamsLabeled, atual); mudou = true; }
   });
   return mudou ? next : draws;
 }
@@ -1535,6 +1539,88 @@ function equipasPorClube(teams, tacaObrigatoria = {}) {
   });
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Momentos (Sub-11 e Sub-13): resultados do 1.º momento e séries do 2.º momento por nível
+// ---------------------------------------------------------------------------
+const chaveResultado = (compId, casaId, foraId) => `${compId}|m1|${casaId}>${foraId}`;
+
+// Todos os jogos possíveis do 1.º momento: cada par da mesma série, em casa de cada um.
+function jogosDoMomento1(compId, draw) {
+  const out = [];
+  if (!draw || draw.modo !== "grupos") return out;
+  draw.grupos.forEach((g, gi) => {
+    g.forEach((a) => g.forEach((b) => {
+      if (a.id !== b.id) out.push({ id: chaveResultado(compId, a.id, b.id), compId, serie: String.fromCharCode(65 + gi), casaId: a.id, foraId: b.id });
+    }));
+  });
+  return out;
+}
+
+// Classificação de cada série do 1.º momento, só com resultados confirmados.
+function classificacaoMomento1(compId, draw, resultados, teamsLabeled) {
+  if (!draw || draw.modo !== "grupos") return [];
+  const porId = Object.fromEntries(teamsLabeled.map((t) => [t.id, t]));
+  const validos = {};
+  Object.values(resultados || {}).forEach((r) => { if (r && r.compId === compId && r.estado === "confirmado") validos[r.id] = { gc: r.gc, gf: r.gf }; });
+  return draw.grupos.map((g, gi) => {
+    const jogos = [];
+    g.forEach((a) => g.forEach((b) => {
+      if (a.id === b.id) return;
+      jogos.push({ home: a.id, away: b.id, homeLabel: porId[a.id] ? teamLabel(porId[a.id]) : a.id, awayLabel: porId[b.id] ? teamLabel(porId[b.id]) : b.id, key: chaveResultado(compId, a.id, b.id) });
+    }));
+    const linhas = classificacao(jogos, validos);
+    // Equipas sem jogos também aparecem (no fim).
+    g.forEach((t) => { if (!linhas.find((l) => l.id === t.id)) linhas.push({ id: t.id, label: porId[t.id] ? teamLabel(porId[t.id]) : t.id, j: 0, v: 0, e: 0, d: 0, gm: 0, gs: 0, dg: 0, pts: 0, pos: linhas.length + 1 }); });
+    return { serie: String.fromCharCode(65 + gi), linhas: linhas.map((l) => ({ ...l, clubeId: porId[l.id] && porId[l.id].clubeId })) };
+  });
+}
+
+// Ordena todas as equipas por nível: primeiro os 1.os de cada série, depois os 2.os…
+// (desempate por pontos/jogo, diferença de golos/jogo, golos marcados/jogo). Sem jogos vão para o fim.
+function rankingPorNivel(tabelas) {
+  const todas = tabelas.flatMap((t) => t.linhas.map((l) => ({ ...l, serie: t.serie })));
+  const r = (x, y) => (x.j ? x[y] / x.j : 0);
+  return todas
+    .map((l) => ({ ...l, ppj: r(l, "pts"), dgj: r(l, "dg"), gmj: r(l, "gm") }))
+    .sort((a, b) => (!a.j - !b.j) || a.pos - b.pos || b.ppj - a.ppj || b.dgj - a.dgj || b.gmj - a.gmj || String(a.label).localeCompare(String(b.label), "pt"))
+    .map((l, i) => ({ ...l, nivel: i + 1 }));
+}
+
+// Divide a lista ordenada em k séries seguidas (as melhores na 1.ª) e evita duas
+// equipas do mesmo clube na mesma série, trocando com a equipa de nível mais próximo.
+function seriesPorNivel(ranking, k) {
+  const n = ranking.length;
+  k = Math.max(1, Math.min(k, n || 1));
+  const base = Math.floor(n / k), extra = n % k;
+  const grupos = [];
+  let i = 0;
+  for (let g = 0; g < k; g++) { const tam = base + (g < extra ? 1 : 0); grupos.push(ranking.slice(i, i + tam)); i += tam; }
+  const conflito = (g, t, ignorar) => g.some((x) => x !== ignorar && x.clubeId && x.clubeId === t.clubeId);
+  for (let volta = 0; volta < 3; volta++) {
+    for (let gi = 0; gi < grupos.length; gi++) {
+      // sai a equipa de nível mais baixo do par repetido (percorre do fim para o início)
+      for (let ti = grupos[gi].length - 1; ti >= 0; ti--) {
+        const t = grupos[gi][ti];
+        if (!conflito(grupos[gi], t, t)) continue;
+        // candidatos noutras séries, do nível mais próximo
+        let melhor = null;
+        grupos.forEach((g2, gj) => {
+          if (gj === gi) return;
+          g2.forEach((u, uj) => {
+            if (conflito(grupos[gi], u, t) || conflito(g2, t, u)) return;
+            const d = Math.abs(u.nivel - t.nivel);
+            if (!melhor || d < melhor.d) melhor = { gj, uj, d };
+          });
+        });
+        if (melhor) { const u = grupos[melhor.gj][melhor.uj]; grupos[melhor.gj][melhor.uj] = t; grupos[gi][ti] = u; }
+      }
+    }
+  }
+  return grupos.map((g) => [...g].sort((a, b) => a.nivel - b.nivel));
+}
+
+const validarGolos = (v) => { const n = Number(v); return v !== "" && v !== null && Number.isInteger(n) && n >= 0 && n <= 99 ? n : null; };
 
 // ---------------------------------------------------------------------------
 // UI atoms
@@ -4086,6 +4172,355 @@ function NovaEpocaTab({ teams, epocaAnterior, onNovaEpoca }) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Resultados do 1.º momento (clubes) e 2.º momento por nível (Gabinete)
+// ---------------------------------------------------------------------------
+const ESTADO_RES = {
+  pendente: { txt: "À espera do visitante", bg: "goldSoft", fg: "gold" },
+  confirmado: { txt: "Confirmado", bg: "blueSoft", fg: "blue" },
+  contestado: { txt: "Contestado", bg: "dangerSoft", fg: "danger" },
+};
+function PillResultado({ estado }) {
+  const e = ESTADO_RES[estado];
+  if (!e) return <span className="pf-body rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ backgroundColor: T.surface2, color: T.text3 }}>Por registar</span>;
+  return <span className="pf-body rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ backgroundColor: T[e.bg], color: T[e.fg] }}>{e.txt}</span>;
+}
+const SEM_CODIGOS = {}; // força a verificação do código no servidor
+const compsMomentos = () => COMPETICOES.filter((c) => c.momentos);
+
+function LinhaJogoCasa({ jogo, res, nomeCasa, nomeFora, onRegistar }) {
+  const [gc, setGc] = useState(res ? String(res.gc) : "");
+  const [gf, setGf] = useState(res ? String(res.gf) : "");
+  const [data, setData] = useState(res && res.data ? res.data : "");
+  const [aGravar, setAGravar] = useState(false);
+  const [erro, setErro] = useState("");
+  const bloqueado = res && res.estado === "confirmado";
+  const ok = validarGolos(gc) !== null && validarGolos(gf) !== null;
+  const mudou = !res || res.gc !== Number(gc) || res.gf !== Number(gf) || (res.data || "") !== data;
+  const gravar = async () => {
+    setAGravar(true); setErro("");
+    try { await onRegistar(jogo, Number(gc), Number(gf), data); } catch (e) { setErro(mensagemDoErro(e)); } finally { setAGravar(false); }
+  };
+  const caixa = { borderColor: T.line, color: T.text, backgroundColor: T.surface2 };
+  return (
+    <li className="rounded-lg border p-3" style={{ borderColor: T.lineSoft }}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="pf-body text-sm" style={{ color: T.text }}><strong>{nomeCasa}</strong> <span style={{ color: T.text3 }}>vs</span> {nomeFora}</span>
+        <PillResultado estado={res && res.estado} />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor={`gc-${jogo.id}`}>Golos de {nomeCasa}</label>
+        <input id={`gc-${jogo.id}`} type="number" inputMode="numeric" min={0} max={99} disabled={bloqueado} value={gc} onChange={(e) => setGc(e.target.value)} className="pf-mono pf-focus w-14 rounded-md border px-2 py-1.5 text-center text-sm" style={caixa} />
+        <span aria-hidden="true" style={{ color: T.text3 }}>–</span>
+        <label className="sr-only" htmlFor={`gf-${jogo.id}`}>Golos de {nomeFora}</label>
+        <input id={`gf-${jogo.id}`} type="number" inputMode="numeric" min={0} max={99} disabled={bloqueado} value={gf} onChange={(e) => setGf(e.target.value)} className="pf-mono pf-focus w-14 rounded-md border px-2 py-1.5 text-center text-sm" style={caixa} />
+        <label className="sr-only" htmlFor={`dt-${jogo.id}`}>Data do jogo</label>
+        <input id={`dt-${jogo.id}`} type="date" disabled={bloqueado} value={data} onChange={(e) => setData(e.target.value)} className="pf-body pf-focus rounded-md border px-2 py-1.5 text-sm" style={caixa} />
+        {!bloqueado && (
+          <button type="button" disabled={!ok || !mudou || aGravar} onClick={gravar} className="pf-btn-brand pf-body pf-focus rounded-md px-3 py-1.5 text-sm font-semibold disabled:opacity-40" style={{ color: "#FFFFFF" }}>
+            {aGravar ? "A gravar…" : res ? "Corrigir" : "Registar"}
+          </button>
+        )}
+      </div>
+      {res && res.estado === "contestado" && <p className="pf-body mt-2 text-xs" style={{ color: T.danger }}>O visitante contestou{res.motivo ? `: “${res.motivo}”` : ""}. Corrija o resultado ou fale com o Gabinete.</p>}
+      {erro && <p role="alert" className="pf-body mt-2 text-xs" style={{ color: T.danger }}>{erro}</p>}
+    </li>
+  );
+}
+
+function LinhaJogoFora({ res, nomeCasa, nomeFora, onResponder }) {
+  const [motivo, setMotivo] = useState("");
+  const [contestar, setContestar] = useState(false);
+  const [aGravar, setAGravar] = useState(false);
+  const [erro, setErro] = useState("");
+  const responder = async (aceita) => {
+    setAGravar(true); setErro("");
+    try { await onResponder(res.id, aceita, motivo); } catch (e) { setErro(mensagemDoErro(e)); } finally { setAGravar(false); }
+  };
+  return (
+    <li className="rounded-lg border p-3" style={{ borderColor: T.lineSoft }}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="pf-body text-sm" style={{ color: T.text }}>
+          {nomeCasa} {res ? <strong className="pf-mono">{res.gc} – {res.gf}</strong> : <span style={{ color: T.text3 }}>–</span>} <strong>{nomeFora}</strong>
+          {res && res.data && <span className="pf-body ml-2 text-xs" style={{ color: T.text3 }}>{res.data.split("-").reverse().join("/")}</span>}
+        </span>
+        <PillResultado estado={res && res.estado} />
+      </div>
+      {!res && <p className="pf-body mt-1 text-xs" style={{ color: T.text3 }}>O clube da casa ainda não registou o resultado.</p>}
+      {res && res.estado === "pendente" && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" disabled={aGravar} onClick={() => responder(true)} className="pf-btn-brand pf-body pf-focus rounded-md px-3 py-1.5 text-sm font-semibold disabled:opacity-40" style={{ color: "#FFFFFF" }}>Confirmar</button>
+          {!contestar ? (
+            <button type="button" onClick={() => setContestar(true)} className="pf-body pf-focus rounded-md border px-3 py-1.5 text-sm" style={{ borderColor: T.line, color: T.text2 }}>Não está certo</button>
+          ) : (
+            <>
+              <label className="sr-only" htmlFor={`mot-${res.id}`}>Motivo</label>
+              <input id={`mot-${res.id}`} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Qual é o resultado certo?" className="pf-body pf-focus min-w-0 flex-1 rounded-md border px-2 py-1.5 text-sm" style={{ borderColor: T.line, color: T.text, backgroundColor: T.surface2 }} />
+              <button type="button" disabled={aGravar || !motivo.trim()} onClick={() => responder(false)} className="pf-body pf-focus rounded-md px-3 py-1.5 text-sm font-semibold disabled:opacity-40" style={{ backgroundColor: T.ink, color: "#FFFFFF" }}>Contestar</button>
+            </>
+          )}
+        </div>
+      )}
+      {erro && <p role="alert" className="pf-body mt-2 text-xs" style={{ color: T.danger }}>{erro}</p>}
+    </li>
+  );
+}
+
+function ResultadosTab({ teamsLabeled, draws, comCodigo }) {
+  const [clubeId, setClubeId] = useState("");
+  const [codigoInput, setCodigoInput] = useState("");
+  const codigoOk = useCodigoOk(clubeId, codigoInput, SEM_CODIGOS, null);
+  const [resultados, setResultados] = useState({});
+  const [erro, setErro] = useState("");
+  const carregar = useCallback(async () => {
+    try {
+      const lista = await window.dp.resultadosClube(ASSOC.slug, SESSAO_CLUBE.clubeId, SESSAO_CLUBE.codigo);
+      setResultados(Object.fromEntries(lista.map((r) => [r.id, r])));
+      setErro("");
+    } catch (e) { setErro("Não foi possível ler os resultados: " + mensagemDoErro(e)); }
+  }, []);
+  useEffect(() => { if (codigoOk) carregar(); else setResultados({}); }, [codigoOk, clubeId, carregar]);
+
+  const porId = useMemo(() => Object.fromEntries(teamsLabeled.map((t) => [t.id, t])), [teamsLabeled]);
+  const nome = (id) => (porId[id] ? teamLabel(porId[id]) : "?");
+  const meus = (t) => porId[t] && porId[t].clubeId === clubeId;
+  const registar = async (jogo, gc, gf, data) => {
+    await window.dp.registarResultado(ASSOC.slug, SESSAO_CLUBE.clubeId, SESSAO_CLUBE.codigo, { compId: jogo.compId, casaId: jogo.casaId, foraId: jogo.foraId, gc, gf, data });
+    await carregar();
+  };
+  const responder = async (id, aceita, motivo) => {
+    await window.dp.responderResultado(ASSOC.slug, SESSAO_CLUBE.clubeId, SESSAO_CLUBE.codigo, id, aceita, motivo);
+    await carregar();
+  };
+  const comps = compsMomentos().filter((c) => draws[c.id] && draws[c.id].modo === "grupos" && teamsLabeled.some((t) => t.competicaoId === c.id && t.clubeId === clubeId));
+  const caixa = { borderColor: T.line, backgroundColor: T.surface };
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <div>
+        <h2 className="pf-display text-xl" style={{ color: T.text }}>Resultados do 1.º momento</h2>
+        <p className="pf-body mt-1 text-sm" style={{ color: T.text3 }}>
+          {compsMomentos().map((c) => nomeCurto(c)).join(" e ")}: o clube da casa regista o resultado de cada jogo e o visitante confirma. Os resultados servem ao Gabinete para formar as séries do 2.º momento por nível e não são públicos.
+        </p>
+      </div>
+      <section className="rounded-2xl border p-5" style={caixa}>
+        <h3 className="pf-display text-base" style={{ color: T.text }}>O seu clube</h3>
+        <Dropdown value={clubeId} onChange={(v) => { setClubeId(v); setCodigoInput(""); }} options={CLUBES.map((c) => ({ value: c.id, label: c.nome }))} placeholder="Escolher o clube…" style={{ marginTop: 10 }} />
+        <CodigoClubeInput clubeId={clubeId} value={codigoInput} onChange={setCodigoInput} ok={codigoOk} temCodigo={comCodigo.includes(clubeId)} />
+      </section>
+      {erro && <p role="alert" className="pf-body rounded-md px-3 py-2 text-sm" style={{ backgroundColor: T.dangerSoft, color: T.danger }}>{erro}</p>}
+      {codigoOk && comps.length === 0 && (
+        <p className="pf-body rounded-md px-3 py-2 text-sm" style={{ backgroundColor: T.goldSoft, color: T.gold }}>Este clube não tem equipas em séries de {compsMomentos().map((c) => nomeCurto(c)).join(" ou ")}.</p>
+      )}
+      {codigoOk && comps.map((c) => {
+        const jogos = jogosDoMomento1(c.id, draws[c.id]);
+        const casa = jogos.filter((j) => meus(j.casaId));
+        const fora = jogos.filter((j) => meus(j.foraId));
+        const porConfirmar = fora.filter((j) => resultados[j.id] && resultados[j.id].estado === "pendente").length;
+        return (
+          <section key={c.id} className="space-y-4 rounded-2xl border p-5" style={caixa}>
+            <h3 className="pf-display text-lg" style={{ color: T.text }}>{c.nome}</h3>
+            <div>
+              <h4 className="pf-body text-xs font-semibold uppercase tracking-wide" style={{ color: T.text2 }}>Jogos em casa — registar o resultado ({casa.filter((j) => resultados[j.id]).length}/{casa.length})</h4>
+              <ul className="mt-2 space-y-2">{casa.map((j) => <LinhaJogoCasa key={j.id} jogo={j} res={resultados[j.id]} nomeCasa={nome(j.casaId)} nomeFora={nome(j.foraId)} onRegistar={registar} />)}</ul>
+            </div>
+            <div>
+              <h4 className="pf-body text-xs font-semibold uppercase tracking-wide" style={{ color: T.text2 }}>Jogos fora — confirmar{porConfirmar ? ` (${porConfirmar} à espera)` : ""}</h4>
+              <ul className="mt-2 space-y-2">{fora.map((j) => <LinhaJogoFora key={j.id} res={resultados[j.id]} nomeCasa={nome(j.casaId)} nomeFora={nome(j.foraId)} onResponder={responder} />)}</ul>
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function MomentosTab({ teamsLabeled, draws, momentos, onGuardarMomento }) {
+  const comps = compsMomentos();
+  const [compId, setCompId] = useState(comps[0] ? comps[0].id : "");
+  const comp = compById(compId);
+  const [resultados, setResultados] = useState(null);
+  const [erro, setErro] = useState("");
+  const [numSeries, setNumSeries] = useState(comp ? comp.numSeries || 3 : 3);
+  const [proposta, setProposta] = useState(null); // [[teamId…]…]
+  const [mensagem, setMensagem] = useState("");
+  const carregar = useCallback(async () => {
+    try { const l = await window.dp.resultadosGabinete(ASSOC.slug); setResultados(Object.fromEntries(l.map((r) => [r.id, r]))); setErro(""); }
+    catch (e) { setErro("Não foi possível ler os resultados: " + mensagemDoErro(e)); }
+  }, []);
+  useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { setProposta(null); setMensagem(""); setNumSeries(comp ? comp.numSeries || 3 : 3); }, [compId]);
+
+  const porId = useMemo(() => Object.fromEntries(teamsLabeled.map((t) => [t.id, t])), [teamsLabeled]);
+  const nome = (id) => (porId[id] ? teamLabel(porId[id]) : "?");
+  const draw = draws[compId];
+  const jogos = useMemo(() => jogosDoMomento1(compId, draw), [compId, draw]);
+  const res = resultados || {};
+  const contagem = { confirmado: 0, pendente: 0, contestado: 0, falta: 0 };
+  jogos.forEach((j) => { const r = res[j.id]; contagem[r ? r.estado : "falta"]++; });
+  const tabelas = useMemo(() => classificacaoMomento1(compId, draw, res, teamsLabeled), [compId, draw, resultados, teamsLabeled]);
+  const ranking = useMemo(() => rankingPorNivel(tabelas), [tabelas]);
+  const porRever = Object.values(res).filter((r) => r.compId === compId && r.estado !== "confirmado").sort((a, b) => (a.estado === "contestado" ? -1 : 1));
+  const guardado = momentos[compId];
+  const vista = proposta || (guardado ? guardado.grupos : null);
+
+  const validar = async (r, gc, gf) => {
+    try {
+      await window.dp.guardarResultadoGabinete(ASSOC.slug, { ...r, gc, gf, estado: "confirmado", motivo: null });
+      await carregar();
+    } catch (e) { setErro("Não foi possível gravar: " + mensagemDoErro(e)); }
+  };
+  const apagar = async (r) => {
+    if (!window.confirm(`Apagar o resultado ${nome(r.casaId)} ${r.gc}–${r.gf} ${nome(r.foraId)}?`)) return;
+    try { await window.dp.apagarResultadoGabinete(ASSOC.slug, r.id); await carregar(); } catch (e) { setErro("Não foi possível apagar: " + mensagemDoErro(e)); }
+  };
+  const gerar = () => { setProposta(seriesPorNivel(ranking, numSeries).map((g) => g.map((t) => t.id))); setMensagem(""); };
+  const mover = (teamId, para) => setProposta((p) => {
+    const base = (p || vista).map((g) => g.filter((id) => id !== teamId));
+    base[para] = [...base[para], teamId];
+    return base;
+  });
+  const guardar = () => { onGuardarMomento(compId, { grupos: vista, criadoEm: new Date().toISOString() }); setProposta(null); setMensagem("2.º momento guardado."); };
+  const exportar = () => {
+    const nivel = Object.fromEntries(ranking.map((l) => [l.id, l]));
+    const rows = vista.flatMap((g, gi) => g.map((id) => ({ Prova: comp.nome, "Série (2.º momento)": gi + 1, Equipa: nome(id), "Nível": nivel[id] ? nivel[id].nivel : "", "Série 1.º momento": nivel[id] ? nivel[id].serie : "", "Lugar 1.º momento": nivel[id] ? nivel[id].pos : "", Pontos: nivel[id] ? nivel[id].pts : "", Jogos: nivel[id] ? nivel[id].j : "" })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "2.º momento");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ranking.map((l) => ({ "Nível": l.nivel, Equipa: l.label, "Série": l.serie, Lugar: l.pos, J: l.j, V: l.v, E: l.e, D: l.d, GM: l.gm, GS: l.gs, Pts: l.pts }))), "Classificação 1.º momento");
+    XLSX.writeFile(wb, `${slugFicheiro()}-${compId}-2-momento.xlsx`);
+  };
+  const caixa = { borderColor: T.line, backgroundColor: T.surface };
+  const sel = "pf-body pf-focus rounded-md border px-2 py-1 text-xs";
+  const conflitos = vista ? vista.map((g) => { const c = {}; g.forEach((id) => { const k = porId[id] && porId[id].clubeId; c[k] = (c[k] || 0) + 1; }); return Object.values(c).some((n) => n > 1); }) : [];
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="pf-display text-lg" style={{ color: T.text }}>2.º momento — séries por nível</h2>
+          <p className="pf-body text-sm" style={{ color: T.text3 }}>Com os resultados confirmados do 1.º momento, a plataforma ordena as equipas por nível e forma as séries: as mais fortes juntas, as seguintes juntas…</p>
+        </div>
+        <div>
+          <label htmlFor="mom-prova" className="pf-body block text-xs font-semibold uppercase tracking-wide" style={{ color: T.text2 }}>Prova</label>
+          <select id="mom-prova" value={compId} onChange={(e) => setCompId(e.target.value)} className="pf-body pf-focus mt-1 rounded-md border px-3 py-2 text-sm" style={{ borderColor: T.line, color: T.text, backgroundColor: T.surface2 }}>
+            {comps.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+          </select>
+        </div>
+      </div>
+      {erro && <p role="alert" className="pf-body rounded-md px-3 py-2 text-sm" style={{ backgroundColor: T.dangerSoft, color: T.danger }}>{erro}</p>}
+      {(!draw || draw.modo !== "grupos") ? (
+        <p className="pf-body text-sm" style={{ color: T.text3 }}>Esta prova ainda não tem séries do 1.º momento.</p>
+      ) : (
+        <>
+          <section className="rounded-2xl border p-5" style={caixa}>
+            <h3 className="pf-display text-base" style={{ color: T.text }}>Resultados do 1.º momento</h3>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[["Confirmados", contagem.confirmado, T.blue], ["À espera do visitante", contagem.pendente, T.gold], ["Contestados", contagem.contestado, T.danger], ["Por registar", contagem.falta, T.text3]].map(([l, n, c]) => (
+                <div key={l} className="rounded-xl border p-3" style={{ borderColor: T.lineSoft }}><p className="pf-display text-2xl" style={{ color: c }}>{n}</p><p className="pf-body text-xs" style={{ color: T.text3 }}>{l}</p></div>
+              ))}
+            </div>
+            {resultados === null && <p className="pf-body mt-3 text-sm" style={{ color: T.text3 }}>A carregar…</p>}
+            {porRever.length > 0 && (
+              <div className="mt-4">
+                <h4 className="pf-body text-xs font-semibold uppercase tracking-wide" style={{ color: T.text2 }}>Por rever ({porRever.length})</h4>
+                <ul className="mt-2 space-y-2">
+                  {porRever.map((r) => <LinhaRevisao key={r.id} r={r} nomeCasa={nome(r.casaId)} nomeFora={nome(r.foraId)} onValidar={validar} onApagar={apagar} />)}
+                </ul>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border p-5" style={caixa}>
+            <h3 className="pf-display text-base" style={{ color: T.text }}>Classificação do 1.º momento</h3>
+            <div className="mt-3 grid gap-3 md:grid-cols-3">
+              {tabelas.map((t) => (
+                <div key={t.serie} role="region" tabIndex={0} aria-label={`Série ${t.serie}`} className="overflow-x-auto rounded-xl border" style={{ borderColor: T.lineSoft }}>
+                  <table className="pf-body w-full text-xs" style={{ color: T.text }}>
+                    <caption className="px-3 pt-2 text-left text-xs font-semibold uppercase" style={{ color: T.text3 }}>Série {t.serie}</caption>
+                    <thead style={{ color: T.text3 }}><tr><th scope="col" className="px-2 py-1 text-left">#</th><th scope="col" className="px-2 py-1 text-left">Equipa</th><th scope="col" className="px-2 py-1 text-right">J</th><th scope="col" className="px-2 py-1 text-right">DG</th><th scope="col" className="px-2 py-1 text-right">Pts</th></tr></thead>
+                    <tbody>{t.linhas.map((l) => <tr key={l.id} style={{ borderTop: `1px solid ${T.lineSoft}` }}><td className="px-2 py-1">{l.j ? l.pos : "–"}</td><td className="px-2 py-1">{l.label}</td><td className="pf-mono px-2 py-1 text-right">{l.j}</td><td className="pf-mono px-2 py-1 text-right">{l.dg}</td><td className="pf-mono px-2 py-1 text-right font-semibold">{l.pts}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+            <p className="pf-body mt-2 text-xs" style={{ color: T.text3 }}>Só contam resultados confirmados. Nível: primeiro os 1.os de cada série, depois os 2.os…; entre equipas do mesmo lugar desempata pontos por jogo, diferença de golos por jogo e golos marcados por jogo.</p>
+          </section>
+
+          <section className="rounded-2xl border p-5" style={caixa}>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <h3 className="pf-display text-base" style={{ color: T.text }}>Séries do 2.º momento {guardado && !proposta && <span className="pf-body text-xs font-normal" style={{ color: T.blue }}>· guardadas em {guardado.criadoEm.slice(0, 10).split("-").reverse().join("/")}</span>}</h3>
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label htmlFor="mom-n" className="pf-body block text-xs font-semibold uppercase tracking-wide" style={{ color: T.text2 }}>N.º de séries</label>
+                  <input id="mom-n" type="number" min={1} max={8} value={numSeries} onChange={(e) => setNumSeries(Math.max(1, Math.min(8, Number(e.target.value) || 1)))} className="pf-body pf-focus mt-1 w-20 rounded-md border px-2 py-1.5 text-sm" style={{ borderColor: T.line, color: T.text, backgroundColor: T.surface2 }} />
+                </div>
+                <button type="button" onClick={gerar} className="pf-body pf-focus rounded-md px-3 py-2 text-sm font-semibold" style={{ backgroundColor: T.ink, color: "#FFFFFF" }}>{vista ? "Gerar de novo" : "Gerar séries por nível"}</button>
+              </div>
+            </div>
+            {contagem.falta + contagem.pendente + contagem.contestado > 0 && <p className="pf-body mt-2 text-xs" style={{ color: T.gold }}>Atenção: ainda há {contagem.falta + contagem.pendente + contagem.contestado} jogo(s) sem resultado confirmado — a ordem por nível pode mudar.</p>}
+            {vista && (
+              <>
+                <div className="mt-4 grid gap-3 md:grid-cols-3">
+                  {vista.map((g, gi) => (
+                    <div key={gi} className="rounded-xl border p-3" style={{ borderColor: conflitos[gi] ? T.danger : T.lineSoft }}>
+                      <p className="pf-display text-sm" style={{ color: T.text }}>Série {gi + 1} <span className="pf-body text-xs font-normal" style={{ color: T.text3 }}>· {g.length} equipas</span></p>
+                      {conflitos[gi] && <p className="pf-body text-xs" style={{ color: T.danger }}>Duas equipas do mesmo clube nesta série.</p>}
+                      <ul className="mt-2 space-y-1">
+                        {g.map((id) => {
+                          const n = ranking.find((l) => l.id === id);
+                          return (
+                            <li key={id} className="flex items-center justify-between gap-2">
+                              <span className="pf-body text-sm" style={{ color: T.text }}><span className="pf-mono text-xs" style={{ color: T.text3 }}>{n ? n.nivel : "–"}.</span> {nome(id)}</span>
+                              <label className="sr-only" htmlFor={`mv-${id}`}>Mudar {nome(id)} de série</label>
+                              <select id={`mv-${id}`} value={gi} onChange={(e) => mover(id, Number(e.target.value))} className={sel} style={{ borderColor: T.line, color: T.text2, backgroundColor: T.surface2 }}>
+                                {vista.map((_, k) => <option key={k} value={k}>Série {k + 1}</option>)}
+                              </select>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {proposta && <button type="button" onClick={guardar} className="pf-btn-brand pf-body pf-focus rounded-md px-4 py-2 text-sm font-semibold" style={{ color: "#FFFFFF" }}>Guardar 2.º momento</button>}
+                  {proposta && guardado && <button type="button" onClick={() => setProposta(null)} className="pf-body pf-focus rounded-md border px-3 py-2 text-sm" style={{ borderColor: T.line, color: T.text2 }}>Voltar ao guardado</button>}
+                  <button type="button" onClick={exportar} className="pf-body pf-focus flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm" style={{ borderColor: T.line, color: T.text2 }}><FileDown size={14} aria-hidden="true" /> Excel</button>
+                </div>
+              </>
+            )}
+            {mensagem && <p role="status" className="pf-body mt-2 text-sm" style={{ color: T.blue }}>{mensagem}</p>}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+function LinhaRevisao({ r, nomeCasa, nomeFora, onValidar, onApagar }) {
+  const [gc, setGc] = useState(String(r.gc));
+  const [gf, setGf] = useState(String(r.gf));
+  const ok = validarGolos(gc) !== null && validarGolos(gf) !== null;
+  const caixa = { borderColor: T.line, color: T.text, backgroundColor: T.surface2 };
+  return (
+    <li className="rounded-lg border p-3" style={{ borderColor: r.estado === "contestado" ? T.danger : T.lineSoft }}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="pf-body text-sm" style={{ color: T.text }}>{nomeCasa} <strong className="pf-mono">{r.gc} – {r.gf}</strong> {nomeFora}</span>
+        <PillResultado estado={r.estado} />
+      </div>
+      {r.motivo && <p className="pf-body mt-1 text-xs" style={{ color: T.danger }}>Motivo do visitante: “{r.motivo}”</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor={`rgc-${r.id}`}>Golos de {nomeCasa}</label>
+        <input id={`rgc-${r.id}`} type="number" min={0} max={99} value={gc} onChange={(e) => setGc(e.target.value)} className="pf-mono pf-focus w-14 rounded-md border px-2 py-1 text-center text-sm" style={caixa} />
+        <span aria-hidden="true">–</span>
+        <label className="sr-only" htmlFor={`rgf-${r.id}`}>Golos de {nomeFora}</label>
+        <input id={`rgf-${r.id}`} type="number" min={0} max={99} value={gf} onChange={(e) => setGf(e.target.value)} className="pf-mono pf-focus w-14 rounded-md border px-2 py-1 text-center text-sm" style={caixa} />
+        <button type="button" disabled={!ok} onClick={() => onValidar(r, Number(gc), Number(gf))} className="pf-btn-brand pf-body pf-focus rounded-md px-3 py-1 text-sm font-semibold disabled:opacity-40" style={{ color: "#FFFFFF" }}>Validar</button>
+        <button type="button" onClick={() => onApagar(r)} className="pf-body pf-focus rounded-md border px-3 py-1 text-sm" style={{ borderColor: T.line, color: T.text2 }}>Apagar</button>
+      </div>
+    </li>
+  );
+}
+
 function EstadoSistemaTab({ gravacao, onGuardarAgora, payloadAtual, resumo }) {
   const [teste, setTeste] = useState(null); // null | "a correr" | { passos, ms }
   const [erros, setErros] = useState(null);
@@ -4788,7 +5223,8 @@ function AppInterna() {
   const [historico, setHistorico] = useState([]);
   const [epocaAnterior, setEpocaAnterior] = useState(null); // { epoca, equipas: { clubeId: { compId: n } } }
   const [versaoDados, setVersaoDados] = useState(0);
-  const [comCodigo, setComCodigo] = useState([]); // clubes que já têm código (sem o código)
+  const [comCodigo, setComCodigo] = useState([]);
+  const [momentos, setMomentos] = useState({}); // 2.º momento: { compId: { grupos, criadoEm } } // clubes que já têm código (sem o código)
   const [dadosGabinete, setDadosGabinete] = useState(false); // dados privados carregados?
   const [verPrivacidade, setVerPrivacidade] = useState(false);
   const modoGabineteRef = useRef(false);
@@ -4799,7 +5235,7 @@ function AppInterna() {
   const [tab, setTab] = useState(() => {
     try {
       const t = new URLSearchParams(window.location.search).get("t");
-      return ["registo", "ajuda", "publico"].includes(t) ? t : "inicio";
+      return ["registo", "ajuda", "publico", "resultados"].includes(t) ? t : "inicio";
     } catch (e) {
       return "inicio";
     }
@@ -4899,6 +5335,7 @@ function AppInterna() {
     if (pub.draws) setDraws(reviveDrawsDates(pub.draws));
     if (pub.publicados) setPublicados(pub.publicados);
     if (pub.epocaAnterior) setEpocaAnterior(pub.epocaAnterior);
+    if (pub.momentos) setMomentos(pub.momentos);
   };
 
   // Carrega os dados da associação ao abrir a página.
@@ -4968,7 +5405,7 @@ function AppInterna() {
     const concelhosExtra = Object.fromEntries(Object.entries(CONCELHOS).filter(([id]) => !BASE_CONCELHOS.includes(id)));
     const cfgLimpa = { ...cfg }; delete cfgLimpa.passwordHash;
     return {
-      publico: { draws, publicados, cfg: cfgLimpa, concelhosExtra, clubesExtra, epocaAnterior },
+      publico: { draws, publicados, cfg: cfgLimpa, concelhosExtra, clubesExtra, epocaAnterior, momentos },
       privado: { codigosCif, historico, resultados, alteracoes },
       equipas: teams, perfis, codigos, pedidos: pedidosDesencontro,
     };
@@ -5000,7 +5437,7 @@ function AppInterna() {
       }
     }, 900);
     return () => clearTimeout(t);
-  }, [teams, draws, publicados, pedidosDesencontro, perfis, codigos, codigosCif, cfg, resultados, alteracoes, historico, epocaAnterior, carregado, modoGabinete, dadosGabinete, versaoDados]);
+  }, [teams, draws, publicados, pedidosDesencontro, perfis, codigos, codigosCif, cfg, resultados, alteracoes, historico, epocaAnterior, momentos, carregado, modoGabinete, dadosGabinete, versaoDados]);
 
   // Captura erros que não foram tratados em nenhum sítio.
   useEffect(() => {
@@ -5198,6 +5635,11 @@ function AppInterna() {
     return { ok: true, chaveArquivo };
   }, [addHistorico, teams, draws, publicados, pedidosDesencontro, perfis, codigos, codigosCif, cfg, resultados, alteracoes, historico, epocaAnterior]);
 
+  const onGuardarMomento = useCallback((compId, m) => {
+    setMomentos((prev) => ({ ...prev, [compId]: m }));
+    addHistorico("Gabinete", `2.º momento guardado: ${compById(compId).nome}`);
+  }, [addHistorico]);
+
   const pedirPDF = useCallback((r) => setPrintRequest(r.tipo === "comprovativo" ? { ...r, teamsLabeled, perfil: perfis[r.clubeId] } : r), [teamsLabeled, perfis]);
   const onAddAlteracao = useCallback((p) => {
     setAlteracoes((prev) => [...prev, { id: `al-${Date.now()}-${prev.length}`, chave: p.chave, clubeId: p.clubeId, compId: p.compId, tipo: p.tipo, novaData: p.novaData || "", novaHora: p.novaHora || "", novoCampo: (p.novoCampo || "").trim(), motivo: p.motivo.trim(), adversarioConcorda: !!p.adversarioConcorda, estado: "pendente", criadoEm: new Date().toISOString(), decididoEm: null, nota: "" }]);
@@ -5256,7 +5698,8 @@ function AppInterna() {
   const tabs = [
     { id: "inicio", label: "Início", icon: Shield },
     { id: "registo", label: "Registar clube", icon: ClipboardList },
-    { id: "publico", label: "Calendários e resultados", icon: CalendarDays },
+    { id: "resultados", label: "Resultados", icon: ClipboardList },
+    { id: "publico", label: "Calendários FPF", icon: CalendarDays },
     { id: "ajuda", label: "Ajuda", icon: HelpCircle },
   ];
   const nPendentes = alteracoes.filter((a) => a.estado === "pendente").length;
@@ -5273,6 +5716,7 @@ function AppInterna() {
           { id: "equipas", label: "Equipas inscritas", icon: Users },
           { id: "quadros", label: "Quadros competitivos", icon: LayoutGrid },
           { id: "zonas", label: "Zonas Geográficas", icon: MapPin },
+          { id: "momentos", label: "2.º momento", icon: LayoutGrid },
         ] },
         { id: "g-sistema", label: "Sistema", icon: Activity, tabs: [
           { id: "config", label: "Configuração", icon: LayoutGrid },
@@ -5379,6 +5823,8 @@ function AppInterna() {
           />
         )}
         {tab === "publico" && <CalendariosFPF />}
+        {tab === "resultados" && <ResultadosTab teamsLabeled={teamsLabeled} draws={draws} comCodigo={comCodigo} />}
+        {modoGabinete && tab === "momentos" && <MomentosTab teamsLabeled={teamsLabeled} draws={draws} momentos={momentos} onGuardarMomento={onGuardarMomento} />}
         {modoGabinete && tab === "equipas" && <EquipasTab teamsLabeled={teamsLabeled} onRemoveEquipa={removerEquipa} onExportarPDF={setPrintRequest} />}
         {modoGabinete && tab === "quadros" && <QuadrosTab teamsLabeled={teamsLabeled} draws={draws} onUpdateDraw={onUpdateDraw} onRemoveEquipa={removerEquipa} onExportarPDF={setPrintRequest} pedidosDesencontro={pedidosDesencontro} />}
         {modoGabinete && tab === "zonas" && <ZonasGeograficasTab teamsLabeled={teamsLabeled} onExportarPDF={setPrintRequest} />}

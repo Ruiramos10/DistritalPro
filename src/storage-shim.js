@@ -43,6 +43,11 @@ async function sincronizarTabela({ tabela, assoc, mapa, atuais, linha, chave = "
   return mudadas.length + removidas.length;
 }
 
+const linhaParaResultado = (r) => ({
+  id: r.id, compId: r.comp_id, casaId: r.casa_id, foraId: r.fora_id, casaClube: r.casa_clube, foraClube: r.fora_clube,
+  gc: r.gc, gf: r.gf, data: r.data_jogo, estado: r.estado, motivo: r.motivo, registadoEm: r.registado_em, respondidoEm: r.respondido_em,
+});
+
 const dp = {
   emailDoId,
 
@@ -157,6 +162,28 @@ const dp = {
     falhou(await sb.rpc("dp_pedido_remover", { p_assoc: assoc, p_clube: clubeId, p_codigo: codigo, p_id: id }));
     cache.pedidos.delete(id);
   },
+
+
+  // ---------- Resultados do 1.º momento (Sub-11 e Sub-13) ----------
+  async resultadosClube(assoc, clubeId, codigo) {
+    return falhou(await sb.rpc("dp_resultados_clube", { p_assoc: assoc, p_clube: clubeId, p_codigo: codigo })).map(linhaParaResultado);
+  },
+  async registarResultado(assoc, clubeId, codigo, r) {
+    falhou(await sb.rpc("dp_resultado_registar", { p_assoc: assoc, p_clube: clubeId, p_codigo: codigo, p_comp: r.compId, p_casa: r.casaId, p_fora: r.foraId, p_gc: r.gc, p_gf: r.gf, p_data: r.data || null }));
+  },
+  async responderResultado(assoc, clubeId, codigo, id, aceita, motivo) {
+    falhou(await sb.rpc("dp_resultado_responder", { p_assoc: assoc, p_clube: clubeId, p_codigo: codigo, p_id: id, p_aceita: aceita, p_motivo: motivo || null }));
+  },
+  async resultadosGabinete(assoc) {
+    return falhou(await sb.from("dp_resultados").select("*").eq("assoc", assoc).range(0, LIMITE - 1)).map(linhaParaResultado);
+  },
+  async guardarResultadoGabinete(assoc, r) {
+    falhou(await sb.from("dp_resultados").upsert({
+      id: r.id, assoc, comp_id: r.compId, casa_id: r.casaId, fora_id: r.foraId, casa_clube: r.casaClube, fora_clube: r.foraClube,
+      gc: r.gc, gf: r.gf, data_jogo: r.data || null, estado: r.estado, motivo: r.motivo || null, respondido_em: new Date().toISOString(),
+    }));
+  },
+  async apagarResultadoGabinete(assoc, id) { falhou(await sb.from("dp_resultados").delete().eq("assoc", assoc).eq("id", id)); },
 
   // ---------- Erros e diagnóstico ----------
   async registarErros(assoc, lista) {
