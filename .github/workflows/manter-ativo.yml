@@ -1,0 +1,20 @@
+name: Manter base de dados ativa
+
+# Todos os dias pergunta algo à base de dados (Supabase). Assim o projeto gratuito
+# não é pausado por inatividade e, se a base de dados não responder, o GitHub
+# envia um email ao dono do repositório.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Perguntar à base de dados
+        run: |
+          URL=$(grep -oE 'https://[a-z0-9]+\.supabase\.co' src/supabase-config.js | head -1)
+          KEY=$(grep -oE 'eyJ[A-Za-z0-9._-]+' src/supabase-config.js | head -1)
+          curl -fsS "$URL/rest/v1/dp_publico?select=assoc&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY"
